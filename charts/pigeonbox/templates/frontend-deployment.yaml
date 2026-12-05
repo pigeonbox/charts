@@ -41,6 +41,11 @@ spec:
               value: {{ .Values.service.port | quote }}
             - name: CLIENT_MAX_BODY_SIZE
               value: {{ .Values.frontend.clientMaxBodySize | default "20m" | quote }}
+            {{- with .Values.frontend.basePath }}
+            # 二级路径部署前缀: 与 config.server.base_path 同值(见 values 注释)
+            - name: PB_BASE_PATH
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.frontend.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
