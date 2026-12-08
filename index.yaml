@@ -1550,6 +1550,36 @@ entries:
           url: https://github.com/pigeonbox/pigeonbox
     apiVersion: v2
     appVersion: v7.7.1
+    created: "2026-12-08T10:52:54.093825746Z"
+    description: pigeonbox 文件快递柜 — 匿名口令分享文本/文件（前后端分离部署：frontend nginx 静态+反代 / server
+      API）
+    digest: 0489f4843715642d4f5ed5b8421faef2b7a8e5baa031ad18216fb291a058f515
+    home: https://github.com/pigeonbox/pigeonbox
+    keywords:
+    - file-sharing
+    - pastebin
+    - pigeonbox
+    kubeVersion: '>=1.22.0-0'
+    maintainers:
+    - name: pigeonbox
+      url: https://github.com/orgs/pigeonbox
+    name: pigeonbox
+    sources:
+    - https://github.com/pigeonbox/server
+    - https://github.com/pigeonbox/pigeonbox
+    type: application
+    urls:
+    - https://github.com/pigeonbox/charts/releases/download/pigeonbox-7.7.2/pigeonbox-7.7.2.tgz
+    version: 7.7.2
+  - annotations:
+      artifacthub.io/license: Apache-2.0
+      artifacthub.io/links: |
+        - name: source
+          url: https://github.com/pigeonbox/server
+        - name: docs
+          url: https://github.com/pigeonbox/pigeonbox
+    apiVersion: v2
+    appVersion: v7.7.1
     created: "2026-12-07T12:01:42.97818017Z"
     description: pigeonbox 文件快递柜 — 匿名口令分享文本/文件（前后端分离部署：frontend nginx 静态+反代 / server
       API）
@@ -6251,4 +6281,4 @@ entries:
     urls:
     - https://github.com/pigeonbox/charts/releases/download/pigeonbox-2.0.0/pigeonbox-2.0.0.tgz
     version: 2.0.0
-generated: "2026-12-07T12:01:42.978694392Z"
+generated: "2026-12-08T10:52:54.094275205Z"
