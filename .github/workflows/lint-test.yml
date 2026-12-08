@@ -17,6 +17,7 @@ permissions:
 jobs:
   lint-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -131,6 +132,67 @@ jobs:
           echo "$cmd" | grep -q 'exit 1' \
             || { echo "::error::wait-redis 超限未响亮失败(exit 1)"; exit 1; }
           echo "✓ wait-redis 重试上限 + 响亮失败已渲染"
+
+      # charts#42: wait-s3-bucket 同样必须有重试上限与响亮退出
+      - name: wait-s3-bucket has retry cap and fails loudly
+        run: |
+          set -euo pipefail
+          helm template pb charts/pigeonbox --set s3.enabled=true > /tmp/ws3.yaml
+          cmd=$(awk '/name: wait-s3-bucket/{f=1} f && /until aws/{print; exit}' /tmp/ws3.yaml)
+          [ -n "$cmd" ] || { echo "::error::取不到 wait-s3-bucket 的 until 命令"; exit 1; }
+          echo "$cmd" | grep -q 'ge 60' \
+            || { echo "::error::wait-s3-bucket until 循环缺少最大重试次数(60)"; exit 1; }
+          echo "$cmd" | grep -q 'exit 1' \
+            || { echo "::error::wait-s3-bucket 超限未响亮失败(exit 1)"; exit 1; }
+          echo "✓ wait-s3-bucket 重试上限 + 响亮失败已渲染"
+
+      # charts#41: redis.persistence.existingClaim 跳过建 PVC 并在 Pod 直接引用 claimName
+      - name: redis.persistence.existingClaim reuses existing PVC without creating a new PVC
+        run: |
+          set -euo pipefail
+          out=$(helm template pb charts/pigeonbox --set redis.persistence.existingClaim=my-existing-redis --show-only templates/redis.yaml)
+          if echo "$out" | grep -q '^kind: PersistentVolumeClaim'; then
+            echo "::error::指定 redis.persistence.existingClaim 时不应新建 PersistentVolumeClaim（charts#41）"
+            exit 1
+          fi
+          echo "$out" | grep -q 'claimName: my-existing-redis' \
+            || { echo "::error::redis Pod 未引用 claimName: my-existing-redis"; exit 1; }
+          echo "✓ redis.persistence.existingClaim 行为合规"
+
+      # charts#43: 所有 initContainers 均须非 root + drop ALL，且 server Pod 禁用 SA token 自动挂载
+      - name: initContainers hardened and server Pod disables SA token automount
+        run: |
+          set -euo pipefail
+          helm template pb charts/pigeonbox --set s3.enabled=true > /tmp/sec.yaml
+          for name in wait-redis wait-s3-bucket; do
+            blk=$(awk -v n="- name: $name" '$0 ~ n {f=1} f{print} f && /image:/{exit}' /tmp/sec.yaml)
+            [ -n "$blk" ] || { echo "::error::取不到 initContainer $name 块"; exit 1; }
+            echo "$blk" | grep -q 'runAsNonRoot: true' || { echo "::error::$name 缺 runAsNonRoot: true"; exit 1; }
+            echo "$blk" | grep -q 'allowPrivilegeEscalation: false' || { echo "::error::$name 缺 allowPrivilegeEscalation: false"; exit 1; }
+            echo "$blk" | grep -A1 'drop:' | grep -q 'ALL' || { echo "::error::$name 未 drop ALL"; exit 1; }
+          done
+          srv=$(helm template pb charts/pigeonbox --show-only templates/deployment.yaml)
+          echo "$srv" | grep -q 'automountServiceAccountToken: false' \
+            || { echo "::error::server Pod 缺少 automountServiceAccountToken: false（charts#43）"; exit 1; }
+          echo "✓ initContainers 加固与 server Pod 禁挂载 SA token 合规"
+
+      # charts#40: p2p 默认镜像 tag 与 README 对齐且在 GHCR 注册表中存在
+      - name: p2p default image tag exists in GHCR and matches README
+        run: |
+          set -euo pipefail
+          tag=$(awk '/^p2p:/{f=1; next} f && /^[^[:space:]]/{exit} f && /tag:/{gsub(/["'\''[:space:]]/, "", $2); print $2; exit}' charts/pigeonbox/values.yaml)
+          [ -n "$tag" ] || { echo "::error::values.yaml 未找到 p2p.image.tag"; exit 1; }
+          grep -q "| \`p2p.image.\*\` |.*| \`${tag}\` |" charts/pigeonbox/README.md \
+            || { echo "::error::README.md 的 p2p.image.* 默认值与 values.yaml(${tag}) 不一致（charts#40）"; exit 1; }
+          tok=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:pigeonbox/p2p:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tok" \
+            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" \
+            "https://ghcr.io/v2/pigeonbox/p2p/manifests/${tag}")
+          if [ "$code" != "200" ]; then
+            echo "::error::ghcr.io/pigeonbox/p2p:${tag} 在 GHCR 返回 HTTP ${code}（charts#40）"
+            exit 1
+          fi
+          echo "✓ p2p 默认镜像 ghcr.io/pigeonbox/p2p:${tag} 在 GHCR 存在且与 README 一致"
 
       # #21: DB StatefulSet 容器必须补齐收紧基线(对齐 server/redis/p2p)——
       # drop ALL 后 root 必挂(gosu/setgid EPERM,本地 docker 实测),故用镜像内 uid 直跑。
