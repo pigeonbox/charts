@@ -1,4 +1,7 @@
 {{- if .Values.redis.enabled }}
+{{- /* charts#41: 指定 existingClaim 时跳过建 PVC，在下方 Pod volumes 直接引用已有 PVC
+   （此前在新建 PVC 上写 volumeName 指向的是 PV 名而非 PVC 名，导致 PVC 永远 Pending）。 */}}
+{{- if not .Values.redis.persistence.existingClaim }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -14,11 +17,8 @@ spec:
   resources:
     requests:
       storage: {{ .Values.redis.persistence.size }}
-  {{- with .Values.redis.persistence.existingClaim }}
-  # existingClaim 指定时上面 size/accessModes 仅作声明,实际绑定已有 PVC 由 k8s 处理
-  volumeName: {{ . }}
-  {{- end }}
 ---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

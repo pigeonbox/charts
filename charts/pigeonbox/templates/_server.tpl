@@ -66,6 +66,14 @@ spec:
         {{- if $wireRedis }}
         {{- /* core 仅在启动时探测 redis,连不上即降级——等 redis 就绪再起后端; 用 redis 镜像自带 redis-cli,不引入额外镜像 */}}
         - name: wait-redis
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           image: {{ $ctx.Values.redis.image.repository }}:{{ $ctx.Values.redis.image.tag | default "7-alpine" }}
           imagePullPolicy: {{ $ctx.Values.redis.image.pullPolicy }}
           # 密码默认开启且永不以明文出现:认证从 Secret 读(secretKeyRef),
@@ -86,8 +94,19 @@ spec:
         {{- end }}
         {{- if $wireS3 }}
         {{- /* 桶存在 ⇒ S3 网关就绪, head-bucket 探测+建桶一步完成; aws-cli 走 SigV4 而非 minio 专有客户端。
-           corsOrigins 非空时顺手写桶 CORS(直传/直下浏览器跨域必需, 幂等可重复执行) */}}
+           corsOrigins 非空时顺手写桶 CORS(直传/直下浏览器跨域必需, 幂等可重复执行)。
+           charts#42: 同 wait-redis 纪律，until 必须有最大重试次数（60 次 × 5s ≈ 5 分钟后响亮 exit 1），
+           防止密钥错或网关故障时 Pod 永远卡在 Init。
+           charts#43: 非 root + drop ALL，与所有主容器安全基线一致。 */}}
         - name: wait-s3-bucket
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           image: {{ $ctx.Values.s3.initImage.repository }}:{{ $ctx.Values.s3.initImage.tag }}
           env:
             - name: AWS_ACCESS_KEY_ID
@@ -105,7 +124,7 @@ spec:
             - name: S3_CORS_CONFIG
               value: {{ (dict "CORSRules" (list (dict "AllowedOrigins" . "AllowedMethods" (list "GET" "PUT" "POST" "HEAD") "AllowedHeaders" (list "*") "MaxAgeSeconds" 3600))) | toJson | quote }}
             {{- end }}
-          command: ["sh", "-c", "until aws --endpoint-url \"$S3_ENDPOINT\" s3api head-bucket --bucket {{ $ctx.Values.s3.bucket }} 2>/dev/null; do aws --endpoint-url \"$S3_ENDPOINT\" s3api create-bucket --bucket {{ $ctx.Values.s3.bucket }} || true; echo waiting for s3; sleep 5; done; if [ -n \"$S3_CORS_CONFIG\" ]; then aws --endpoint-url \"$S3_ENDPOINT\" s3api put-bucket-cors --bucket {{ $ctx.Values.s3.bucket }} --cors-configuration \"$S3_CORS_CONFIG\" && echo s3 cors applied; fi"]
+          command: ["sh", "-c", "i=0; until aws --endpoint-url \"$S3_ENDPOINT\" s3api head-bucket --bucket {{ $ctx.Values.s3.bucket }} 2>/dev/null; do i=$((i+1)); last_err=$(aws --endpoint-url \"$S3_ENDPOINT\" s3api create-bucket --bucket {{ $ctx.Values.s3.bucket }} 2>&1) || true; if [ $i -ge 60 ]; then echo \"wait-s3-bucket: s3 bucket not ready after 60 attempts: ${last_err}\" >&2; exit 1; fi; echo \"waiting for s3 (attempt $i/60)\"; sleep 5; done; if [ -n \"$S3_CORS_CONFIG\" ]; then aws --endpoint-url \"$S3_ENDPOINT\" s3api put-bucket-cors --bucket {{ $ctx.Values.s3.bucket }} --cors-configuration \"$S3_CORS_CONFIG\" && echo s3 cors applied; fi"]
           resources:
             requests:
               cpu: 10m
@@ -117,6 +136,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "pigeonbox.serviceAccountName" $ctx }}
+      automountServiceAccountToken: false
       securityContext:
         {{- toYaml $ctx.Values.podSecurityContext | nindent 8 }}
       containers:
